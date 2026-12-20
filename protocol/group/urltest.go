@@ -490,6 +490,7 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 				continue
 			}
 			b.checked[tag] = true
+			firstResult := history == nil
 			b.batch.Go(tag, func() (any, error) {
 				testCtx, cancel := context.WithTimeout(b.ctx, C.TCPTimeout)
 				defer cancel()
@@ -514,11 +515,18 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 					b.access.Unlock()
 				} else {
 					b.logger.Debug("outbound ", tag, " available: ", testResult.delay, "ms")
-					b.access.Lock()
-					b.stored[tag] = &adapter.URLTestHistory{
+					testHistory := &adapter.URLTestHistory{
 						Time:  time.Now(),
 						Delay: testResult.delay,
 					}
+					// Publish an outbound's first result right away: holding it until the whole
+					// batch is done lets one unreachable outbound delay all others by TCPTimeout.
+					// Outbounds that already have a result are still updated atomically.
+					if firstResult {
+						b.history.StoreURLTestHistory(tag, testHistory)
+					}
+					b.access.Lock()
+					b.stored[tag] = testHistory
 					b.result[tag] = testResult.delay
 					b.access.Unlock()
 				}
